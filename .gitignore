@@ -2,3 +2,5 @@
 .omc/
 .beads/
 .beads.gate.lock
+/.chun/
+/build/

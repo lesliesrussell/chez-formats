@@ -1,0 +1,104 @@
+<!-- chez-formats-sed.1 -->
+# Design decisions
+
+Each entry records a choice, what was rejected, and why. Owner decisions
+are marked **[owner]**.
+
+## D1. One data model for every format
+
+| Data | Scheme value |
+|---|---|
+| table / mapping / record | association list `(("key" . value) ...)` in source order |
+| array / sequence / row | vector |
+| string | string |
+| integer | exact integer |
+| float | flonum (`+inf.0`, `-inf.0`, `+nan.0` included) |
+| boolean | `#t` / `#f` |
+| null | the symbol `null` (exported as `null`, tested with `null-value?`) |
+| date and time | records from `(formats common)` |
+
+Why alists over hashtables: they keep source order, which the serializers
+need for stable output and round trips. They compare with `equal?`, so tests
+and users can compare whole documents. They print readably and work with
+`assoc`. Config files are small enough that linear lookup doesn't matter.
+
+Why vectors for arrays: with alists for tables, lists for arrays would be
+ambiguous (is `(("a" . 1))` a table or a list of pairs?). Vectors keep the
+two apart: `'()` is the empty table and `#()` the empty array. This matches
+`(chun json)`, which also uses vectors for arrays and the symbol `null`.
+
+Keys are always strings. This includes YAML (see D8).
+
+## D2. Errors
+
+Each parser reports failures by raising a condition and never returns `#f`.
+Every condition is a `&format-error` (which is an `&error`). A parse error
+is a `&parse-error` with `format`, `line` and `column`, all 1-based (the
+column counts characters). The `&message` stays short, and the `&who` is
+`"toml:3:5"`, so an uncaught error prints as
+`Exception in toml:3:5: expected "="`. `format-error-report` gives the same
+thing as a string. A serializer that gets a value its format can't represent
+raises a `&serialize-error`.
+
+Misusing the API (an unknown option, or a non-port where a port is
+expected) raises an ordinary assertion violation, because that's a
+programming error and not bad input.
+
+## D3. Options are key/value arguments
+
+R6RS has no keyword arguments, so options trail the input as alternating
+symbols and values: `(csv-parse-string text 'delimiter #\tab 'header #t)`.
+An unknown key is an error that lists the known keys. A dialect record
+(`chez-csv`'s approach) was rejected because it needs one constructor per
+format and makes the common case wordy.
+
+## D4. Same API shape for every format
+
+For each format `F`: `F-parse-string`, `F-parse-port`, `F-parse-file`,
+`F-serialize-string`, `F-serialize-port`. Formats add only what they need:
+CSV adds a streaming reader and writer, dotenv adds `dotenv-load!`.
+
+## D5. R6RS source, Chez-specific in two places
+
+The libraries are plain Scheme with no FFI or C. They import `(chezscheme)`
+for two things R6RS lacks:
+
+- `record-type-equal-procedure`, so that date records compare with `equal?`;
+- `getenv` / `putenv` for `dotenv-load!`.
+
+Both are part of every Chez build, so nothing native is needed.
+
+Pitfall: Chez's optimizer folds `equal?` on two record constructions it can
+see in the same expression, without calling the equal procedure. Values
+from a parser are always built at run time, so the field-wise comparison
+does apply to them.
+
+## D6. Reading input: streaming where it helps
+
+CSV, dotenv and TOML read the port one character at a time through a
+`source` that tracks line and column. CSV hands rows out one at a time, so a
+file of any size can be processed in constant memory. YAML reads the whole
+document into a string first (see D9), up to a size limit. Files are read as
+UTF-8 with no end-of-line translation, and each parser handles CRLF itself.
+
+## D7. Test files run under chun and plain Chez
+
+Tests are `*.test.ss` files using `(chun test)`. For plain Chez,
+`tests/shim/chun/test.ss` supplies the same API, and `tests/run.ss` runs the
+files and sets the exit status (`just test-chez`). The shim and test helpers
+are `.ss` files so that chun and Akku, which install every `.sls` file in a
+package, never install them.
+
+## D8. YAML: schema, keys, duplicates, merge keys [owner]
+
+Decided by the owner on 2026-12-13:
+
+- **Core schema only (YAML 1.2).** `yes`, `no`, `on`, `off` are strings, and
+  `0777` is the decimal integer 777. There is no YAML 1.1 mode.
+- **Keys are always strings**, taken from the key's text (`1:` gives `"1"`).
+  Values are still resolved to types. Complex keys (sequences or mappings as
+  keys) are rejected with an error.
+- **Duplicate keys are an error** that gives the key's position.
+- **Merge keys (`<<`) are supported** as an extension: `<<: *base` or
+  `<<: [*a, *b]` copies the merged mappings' entries in, and the mapping's
+  own keys win. The README documents this as a YAML 1.1 extension.
