@@ -102,3 +102,32 @@ Decided by the owner on 2026-12-13:
 - **Merge keys (`<<`) are supported** as an extension: `<<: *base` or
   `<<: [*a, *b]` copies the merged mappings' entries in, and the mapping's
   own keys win. The README documents this as a YAML 1.1 extension.
+
+## D9. dotenv dialect
+
+<!-- chez-formats-sed.2 -->
+There's no dotenv standard. This dialect follows the common core of the Node
+`dotenv` / `dotenv-expand`, Ruby `dotenv` and docker compose dialects, and is
+documented in the README. Choices where they differ:
+
+- **Unknown escapes in double quotes are kept** (`"C:\dir"` stays
+  `C:\dir`), as in Node. Raising an error would break Windows paths for little
+  gain.
+- **Single quotes are one line.** Only double-quoted values may span
+  lines, as the brief asks. An unterminated single quote is caught at the
+  end of its line instead of swallowing the rest of the file.
+- **Keys may contain `.` and `-`** (docker compose allows them), but `$NAME`
+  references may not, so that `$A-$B` and `${A-default}` read as in the
+  shell.
+- **What a `$NAME` reference sees:** the value the variable will really have.
+  `dotenv-parse-*` takes earlier definitions in the file first and falls back
+  to the environment. `dotenv-load!` without `'override` gives existing
+  environment variables priority, because those are the values that survive
+  loading.
+- **Duplicate keys:** the last value wins, and the entry stays in its first
+  position.
+- **`#` starts a comment** at the start of an unquoted value or after
+  whitespace. `a#b` is a value, `a #b` is `a` followed by a comment.
+- **Serializer:** values made only of safe characters are written bare.
+  Everything else is double-quoted, with `\ " $` and control characters
+  escaped, so that reading the file back never expands anything.
