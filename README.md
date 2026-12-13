@@ -1,6 +1,9 @@
 <!-- chez-formats-sed.6 -->
 # chez-formats
 
+<!-- chez-formats-bhx.2 -->
+[![CI](https://github.com/lesliesrussell/chez-formats/actions/workflows/ci.yml/badge.svg)](https://github.com/lesliesrussell/chez-formats/actions/workflows/ci.yml)
+
 TOML, dotenv, CSV and YAML for [Chez Scheme](https://cisco.github.io/ChezScheme/):
 parsers and serializers in plain Scheme, with no FFI and no dependencies.
 They work under plain `scheme` and under [chun](https://github.com/lesliesrussell/chun).

@@ -23,7 +23,7 @@ jobs:
     name: macOS
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7 # chez-formats-bhx.2
       - name: Install Chez Scheme, chun and just
         run: |
           brew install chezscheme just lesliesrussell/chun/chun
@@ -48,13 +48,13 @@ jobs:
     env:
       CHEZ: scheme
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7 # chez-formats-bhx.2
       - uses: taiki-e/install-action@v2
         with:
           tool: just
       - name: Cache Chez Scheme
         id: chez-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6 # chez-formats-bhx.2
         with:
           path: ~/chez
           key: chez-${{ env.CHEZ_VERSION }}-${{ matrix.arch }}
