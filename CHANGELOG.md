@@ -1,7 +1,8 @@
 <!-- chez-formats-sed.6 -->
 # Changelog
 
-## 0.1.0 (unreleased)
+<!-- chez-formats-bhx.4 -->
+## 0.1.0 (2026-12-13)
 
 First release.
 
