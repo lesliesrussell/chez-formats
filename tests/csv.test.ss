@@ -152,3 +152,12 @@
     (fuzz-check (lambda (s) (parse s 'header #t 'delimiter #\;))
       '("a" "b" ";" "\"" "\n" "\r\n")
       '("a;b\n1;\"2\"\n"))))
+
+;; chez-formats-sed.4
+(describe "CSV: encoding"
+  (test "invalid UTF-8 in a file is a parse error at its position"
+    (let ([path (format "~a/chez-formats-bad-~a.csv" (or (getenv "TMPDIR") "/tmp") (random 1000000))])
+      (call-with-port (open-file-output-port path (file-options no-fail))
+        (lambda (p) (put-bytevector p #vu8(97 44 98 10 99 44 255 10))))
+      (assert-equal '(csv 2 3) (error-position (lambda () (csv-parse-file path))))
+      (delete-file path))))

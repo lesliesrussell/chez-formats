@@ -207,15 +207,18 @@
                          [else (unquoted-value)])])
             (define! key value))))
 
-      ;; Value positions may be reversed by define!: result is built newest first.
-      (source-skip-bom! s)
-      (let loop ()
-        (skip-blanks!)
-        (cond
-          [(eof-object? (peek)) (reverse result)]
-          [(line-end? (peek)) (end-line!) (loop)]
-          [(at? #\#) (skip-comment!) (end-line!) (loop)]
-          [else (assignment!) (end-line!) (loop)]))))
+      ;; RESULT is built newest first.
+      (with-decoding-errors 'dotenv ; chez-formats-sed.4
+        (lambda () (list (source-line s) (source-column s)))
+        (lambda ()
+          (source-skip-bom! s)
+          (let loop ()
+            (skip-blanks!)
+            (cond
+              [(eof-object? (peek)) (reverse result)]
+              [(line-end? (peek)) (end-line!) (loop)]
+              [(at? #\#) (skip-comment!) (end-line!) (loop)]
+              [else (assignment!) (end-line!) (loop)]))))))
 
   ;; -------------------------------------------------------------- serializer
 

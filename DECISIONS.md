@@ -152,3 +152,33 @@ documented in the README. Choices where they differ:
   at a time. The whole-input `csv-parse-*` functions are built on them.
   Measured: 11.8 MB, 120,000 records with quoted multi-line fields, parsed
   into records in about 80 ms on an Apple Silicon laptop (Chez 10.4.1).
+
+## D11. TOML
+
+<!-- chez-formats-sed.4 -->
+- **Conformance:** checked against the official toml-test suite (v2.2.0,
+  the 1.0.0 file list: 205 valid and 474 invalid cases), vendored in
+  `tests/fixtures/toml-test` under its MIT license. All of them pass, and
+  every valid case also round-trips through the serializer.
+- **The tree keeps how each table was made** (`header`, `implicit`,
+  `dotted`, `inline`). TOML's "a table is defined once" rules depend on
+  exactly that, and a plain alist can't record it. Lookups go through a
+  hashtable per table, and the tree becomes alists at the end.
+- **Inline tables and arrays become plain data as soon as they close**,
+  which is what makes them impossible to extend later.
+- **Integers are limited to 64 bits**, as the spec requires. Bigger literals
+  are parse errors, and the serializer refuses them.
+- **Fractional seconds** are kept to nanoseconds. Further digits are
+  truncated, which the spec allows.
+- **CRLF inside multi-line strings becomes LF.**
+- **Serializer order:** entries keep their order. Tables and arrays of
+  tables after the last plain value become `[headers]`. Any that come
+  before a plain value are written inline, so reading the output back gives
+  the same alist (`equal?`), not just the same set of keys. TOML has no null,
+  so `null` is a serialize error.
+- **Encoding:** `*-parse-file` reads UTF-8 strictly through a small decoder
+  in `(formats common)`, because Chez's transcoder reports invalid bytes
+  where it fills its buffer, not where they are. Invalid UTF-8 is a parse
+  error at the bad byte's line and column (dotenv and CSV too).
+- **Speed:** 1.3 MB with 4,000 array-of-tables entries parses in about 45 ms
+  on an Apple Silicon laptop.

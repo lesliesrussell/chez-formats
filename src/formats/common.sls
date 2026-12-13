@@ -29,7 +29,8 @@
     make-source source? source-peek source-peek-at source-next! source-line
     source-column source-eof? source-skip-bom!
     ;; file helpers
-    call-with-input-file/utf8 call-with-output-file/utf8)
+    call-with-input-file/utf8 call-with-output-file/utf8
+    with-decoding-errors) ; chez-formats-sed.4
   (import (chezscheme))
 
   ;; ---------------------------------------------------------------- errors
@@ -106,6 +107,13 @@
     (fields-equal local-datetime-date local-datetime-time))
   (record-type-equal-procedure (record-type-descriptor offset-datetime)
     (fields-equal offset-datetime-date offset-datetime-time offset-datetime-offset))
+  ;; chez-formats-sed.4: print as #<local-date 1979-05-27>
+  (for-each
+    (lambda (rtd name)
+      (record-writer rtd (lambda (r port wr) (fprintf port "#<~a ~a>" name (datetime->string r)))))
+    (list (record-type-descriptor local-date) (record-type-descriptor local-time)
+          (record-type-descriptor local-datetime) (record-type-descriptor offset-datetime))
+    '(local-date local-time local-datetime offset-datetime))
       #t))
 
   (define (datetime? x)
@@ -191,7 +199,9 @@
   (define (source-peek-at s k)
     (let fill ()
       (when (<= (length (source-ahead s)) k)
-        (let ([c (get-char (source-port s))])
+        ;; chez-formats-sed.4: lookahead stops at undecodable input; the error
+        ;; is raised when the reader gets there
+        (let ([c (guard (e [(i/o-decoding-error? e) (eof-object)]) (get-char (source-port s)))])
           (unless (eof-object? c)
             (source-ahead-set! s (append (source-ahead s) (list c)))
             (fill)))))
@@ -222,14 +232,84 @@
 
   ;; ------------------------------------------------------------ file helpers
 
-  (define (utf8) (make-transcoder (utf-8-codec) (eol-style none)))
+  ;; chez-formats-sed.4
+  ;; Opens PATH as a textual port that decodes UTF-8 strictly. At an invalid
+  ;; byte it first delivers the good characters before it, then raises an
+  ;; i/o decoding error when the reader reaches the bad one, so the parser's
+  ;; position points at it. (Chez's own transcoder raises when it fills its
+  ;; buffer, which can be far ahead of the reader.)
+  (define (open-utf8-input-file path)
+    (let ([bin (open-file-input-port path)]
+          [buf (make-bytevector 65536)]
+          [pos 0] [end 0] [eof? #f] [port #f])
+      ;; Makes at least 4 bytes available unless the file ends first.
+      (define (fill!)
+        (when (and (not eof?) (< (- end pos) 4))
+          (bytevector-copy! buf pos buf 0 (- end pos))
+          (set! end (- end pos))
+          (set! pos 0)
+          (let loop ()
+            (when (< end (bytevector-length buf))
+              (let ([n (get-bytevector-n! bin buf end (- (bytevector-length buf) end))])
+                (if (eof-object? n)
+                    (set! eof? #t)
+                    (begin (set! end (+ end n)) (when (< (- end pos) 4) (loop)))))))))
+      (define (cont k) ; continuation byte K after the lead byte, or #f
+        (and (< (+ pos k) end)
+             (let ([b (bytevector-u8-ref buf (+ pos k))])
+               (and (<= #x80 b #xBF) (- b #x80)))))
+      ;; Decodes the character at POS: returns (values char length), or #f.
+      (define (decode)
+        (let ([b0 (bytevector-u8-ref buf pos)])
+          (cond
+            [(< b0 #x80) (values (integer->char b0) 1)]
+            [(<= #xC2 b0 #xDF)
+             (let ([c1 (cont 1)])
+               (if c1 (values (integer->char (+ (* (- b0 #xC0) 64) c1)) 2) (values #f 0)))]
+            [(<= #xE0 b0 #xEF)
+             (let ([c1 (cont 1)] [c2 (cont 2)])
+               (if (and c1 c2
+                        (not (and (= b0 #xE0) (< c1 #x20)))    ; overlong
+                        (not (and (= b0 #xED) (>= c1 #x20))))  ; surrogate
+                   (values (integer->char (+ (* (- b0 #xE0) 4096) (* c1 64) c2)) 3)
+                   (values #f 0)))]
+            [(<= #xF0 b0 #xF4)
+             (let ([c1 (cont 1)] [c2 (cont 2)] [c3 (cont 3)])
+               (if (and c1 c2 c3
+                        (not (and (= b0 #xF0) (< c1 #x10)))    ; overlong
+                        (not (and (= b0 #xF4) (>= c1 #x10))))  ; above U+10FFFF
+                   (values (integer->char (+ (* (- b0 #xF0) 262144) (* c1 4096) (* c2 64) c3)) 4)
+                   (values #f 0)))]
+            [else (values #f 0)])))
+      (define (read! str start count)
+        (let loop ([i 0])
+          (fill!)
+          (if (or (= i count) (= pos end))
+              i
+              (let-values ([(c len) (decode)])
+                (cond
+                  [c (string-set! str (+ start i) c) (set! pos (+ pos len)) (loop (+ i 1))]
+                  [(> i 0) i]
+                  [else (raise (make-i/o-decoding-error port))])))))
+      (set! port (make-custom-textual-input-port path read! #f #f (lambda () (close-port bin))))
+      port))
+
+  ;; chez-formats-sed.4
+  ;; Runs THUNK, turning an invalid-UTF-8 i/o error into a parse error at the
+  ;; position (POSITION) returns: a list (line column).
+  (define (with-decoding-errors fmt position thunk)
+    (guard (c [(i/o-decoding-error? c)
+               (let ([p (position)])
+                 (raise-parse-error fmt (car p) (cadr p) "invalid UTF-8"))])
+      (thunk)))
 
   (define (call-with-input-file/utf8 path proc)
-    (let ([port (open-file-input-port path (file-options) (buffer-mode block) (utf8))])
+    (let ([port (open-utf8-input-file path)]) ; chez-formats-sed.4
       (call-with-values (lambda () (proc port))
         (lambda vals (close-port port) (apply values vals)))))
 
   (define (call-with-output-file/utf8 path proc)
-    (let ([port (open-file-output-port path (file-options no-fail) (buffer-mode block) (utf8))])
+    (let ([port (open-file-output-port path (file-options no-fail) (buffer-mode block)
+                  (make-transcoder (utf-8-codec) (eol-style none)))])
       (call-with-values (lambda () (proc port))
         (lambda vals (close-port port) (apply values vals))))))

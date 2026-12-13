@@ -116,3 +116,12 @@
       '("A" "b" "_" "1" "=" " " "\t" "\n" "\r" "#" "'" "\"" "\\" "$" "{" "}" ":-" "-"
         "export " "." "é")
       '("export A=1 # c\nB='x y'\nC=\"m\\nl\n$A ${B:-d}\"\r\n# end\n"))))
+
+;; chez-formats-sed.4
+(describe "dotenv encoding"
+  (test "invalid UTF-8 in a file is a parse error at its position"
+    (let ([path (format "~a/chez-formats-bad-~a.env" (or (getenv "TMPDIR") "/tmp") (random 1000000))])
+      (call-with-port (open-file-output-port path (file-options no-fail))
+        (lambda (p) (put-bytevector p #vu8(65 61 49 10 66 61 192 175 10))))
+      (assert-equal '(dotenv 2 3) (error-position (lambda () (dotenv-parse-file path))))
+      (delete-file path))))

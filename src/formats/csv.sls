@@ -56,8 +56,10 @@
       (unless (textual-port? port)
         (assertion-violation 'make-csv-reader "expected a textual input port" port))
       (let ([r (new-csv-reader port d (option-ref o 'skip-blank-lines))])
-        (let ([c (lookahead-char port)])
-          (when (and (char? c) (char=? c #\xFEFF)) (get-char port)))
+        (with-decoding-errors 'csv (lambda () '(1 1)) ; chez-formats-sed.4
+          (lambda ()
+            (let ([c (lookahead-char port)])
+              (when (and (char? c) (char=? c #\xFEFF)) (get-char port)))))
         (when (option-ref o 'header)
           (let* ([line (csv-reader-line r)] [row (read-row r)])
             (when (eof-object? row)
@@ -97,9 +99,15 @@
         (let ([row (csv-read r)])
           (unless (eof-object? row) (proc row) (loop))))))
 
+  ;; chez-formats-sed.4: invalid UTF-8 becomes a parse error at its position.
+  (define (read-row r)
+    (with-decoding-errors 'csv
+      (lambda () (list (csv-reader-line r) (csv-reader-column r)))
+      (lambda () (read-row* r))))
+
   ;; Reads one record's fields. Position bookkeeping: COLUMN counts characters
   ;; on the current line; CR, LF and CRLF each end one line.
-  (define (read-row r)
+  (define (read-row* r)
     (let ([port (csv-reader-port r)]
           [delim (csv-reader-delimiter r)]
           [out (car (csv-reader-buffer r))]
@@ -149,7 +157,7 @@
           [(eof-object? first) first]
           [(or (char=? first #\newline) (char=? first #\return))
            (end-line! first)
-           (if (csv-reader-skip-blank? r) (read-row r) (vector ""))]
+           (if (csv-reader-skip-blank? r) (read-row* r) (vector ""))]
           [else
            (let loop ([fields '()])
              (let* ([field (if (eqv? (lookahead-char port) #\") (quoted) (unquoted))]
