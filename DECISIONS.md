@@ -182,3 +182,46 @@ documented in the README. Choices where they differ:
   error at the bad byte's line and column (dotenv and CSV too).
 - **Speed:** 1.3 MB with 4,000 array-of-tables entries parses in about 45 ms
   on an Apple Silicon laptop.
+
+## D12. YAML subset
+
+<!-- chez-formats-sed.5 -->
+- **Checked against the YAML test suite** (`data-2022-01-17`, 402 cases,
+  vendored under MIT in `tests/fixtures/yaml-test-suite`). Every case
+  passes one property: an invalid input raises a parse error, and a valid
+  input either gives exactly the suite's expected data or raises an
+  "unsupported YAML feature" error. Results: 250 valid cases parsed, 58
+  rejected as unsupported, and all 94 invalid inputs rejected. The 58 are
+  explicit `?` keys (23), empty keys (9), collection or alias keys (9),
+  `%TAG` (7) and non-core tags (10).
+- **Why reject instead of approximate:** each of those features either needs
+  a data model this library doesn't have (non-string keys, custom types) or
+  is rare in config files. An error that names the feature is better than a
+  guess.
+- **Whole-input reading.** Indentation rules need lookahead across lines, so
+  the parser walks a string, capped by `'max-size` (16 Mi characters by
+  default). CRLF is normalized to LF first.
+- **Limits** (all options): `'max-size`; `'max-depth` (512), which bounds
+  collection nesting, counted through aliases; and `'max-nodes` (1,000,000),
+  which bounds the node count with every alias expanded. Aliases share
+  structure (`eq?`), so a "billion laughs" input would build little memory
+  but make every later traversal exponential. The node count catches it at
+  the alias that crosses the limit. Each anchored value's expanded size is
+  memoized, so the check costs time linear in the document.
+- **Tags never run code.** The seven core tags resolve or check a value.
+  Every other tag is rejected and named.
+- **Indentation:** tabs may separate tokens but never indent block
+  structure. Lines that continue a flow collection or a quoted scalar must be
+  indented more than the enclosing block, as the spec says. Some lenient
+  parsers accept `key: [` with the closing `]` at column 0; this one doesn't.
+- **Multi-document streams:** by default a stream must hold at most one
+  document (zero gives `null`). `'all-documents #t` returns a vector of all
+  documents, so code that expects one config can't silently get the first of
+  several.
+- **Serializer:** block style, two-space indentation, and sequences indented
+  under their key. A string is written plain only when it reads back as the
+  same string, and is double-quoted otherwise. Dates (from TOML) are written
+  as strings. Anchors are never written; shared values are written out in
+  full.
+- **Speed:** a 1.1 MB one-line flow sequence parses in about 27 ms, and
+  1.7 MB of block YAML (20,000 entries with block scalars) in about 52 ms.
