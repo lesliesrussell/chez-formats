@@ -9,7 +9,8 @@
    "TOML 1.0 (passes the toml-test suite), dotenv, RFC 4180 CSV with streaming,"
    "and a documented subset of YAML 1.2 with limits against alias bombs."
    "Errors are conditions with line and column. No FFI, no dependencies.")
-  (authors "Leslie Russell")
+  ;; chez-formats-bhx.1
+  (authors "Leslie Russell <lesliesrussell@gmail.com>")
   (license "Apache-2.0")
   (homepage "https://github.com/lesliesrussell/chez-formats")
   (depends)
