@@ -1,0 +1,16 @@
+#!r6rs ; -*- mode: scheme; coding: utf-8 -*-
+;; chez-formats-sed.6
+(import (akku format manifest))
+
+(akku-package ("chez-formats" "0.1.0")
+  (synopsis "TOML, dotenv, CSV and YAML for Chez Scheme")
+  (description
+   "Parsers and serializers for config and data formats, in plain Scheme:"
+   "TOML 1.0 (passes the toml-test suite), dotenv, RFC 4180 CSV with streaming,"
+   "and a documented subset of YAML 1.2 with limits against alias bombs."
+   "Errors are conditions with line and column. No FFI, no dependencies.")
+  (authors "Leslie Russell")
+  (license "Apache-2.0")
+  (homepage "https://github.com/lesliesrussell/chez-formats")
+  (depends)
+  (location (git "https://github.com/lesliesrussell/chez-formats.git")))

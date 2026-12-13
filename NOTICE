@@ -1,0 +1,9 @@
+chez-formats
+Copyright 2026 Leslie Russell
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+The test fixtures include files from other projects, under their own
+licenses (not part of the installed libraries):
+  tests/fixtures/toml-test        toml-test, MIT License (see its LICENSE)
+  tests/fixtures/yaml-test-suite  YAML test suite, MIT License (see its LICENSE)

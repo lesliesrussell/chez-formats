@@ -1,0 +1,89 @@
+# chez-formats-sed.6
+# Tests on Linux and macOS with Chez Scheme 10.4.1, under plain Chez and chun.
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CHEZ_VERSION: "10.4.1"
+  CHUN_VERSION: "0.1.0"
+
+jobs:
+  macos:
+    name: macOS
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Chez Scheme, chun and just
+        run: |
+          brew install chezscheme just lesliesrussell/chun/chun
+          chez --version
+          chun --version
+      - name: Tests (plain Chez, then chun)
+        run: just check
+      - name: Performance numbers
+        run: just bench
+
+  linux:
+    name: Linux ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    env:
+      CHEZ: scheme
+    steps:
+      - uses: actions/checkout@v4
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just
+      - name: Cache Chez Scheme
+        id: chez-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/chez
+          key: chez-${{ env.CHEZ_VERSION }}-${{ matrix.arch }}
+      - name: Build Chez Scheme from the release tarball
+        if: steps.chez-cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update && sudo apt-get install -y build-essential uuid-dev zlib1g-dev liblz4-dev
+          curl -fsSL -o csv.tar.gz \
+            "https://github.com/cisco/ChezScheme/releases/download/v${CHEZ_VERSION}/csv${CHEZ_VERSION}.tar.gz"
+          tar xzf csv.tar.gz
+          cd "csv${CHEZ_VERSION}"
+          ./configure --disable-x11 --disable-curses --installprefix="$HOME/chez"
+          make -j"$(nproc)"
+          make install
+      - name: Install chun
+        run: |
+          t="chun-${CHUN_VERSION}-${{ matrix.arch }}-unknown-linux-musl"
+          curl -fsSL -o chun.tar.gz \
+            "https://github.com/lesliesrussell/chun/releases/download/v${CHUN_VERSION}/${t}.tar.gz"
+          tar xzf chun.tar.gz
+          mkdir -p "$HOME/bin" && install "${t}/chun" "$HOME/bin/chun"
+      - name: Put tools on PATH
+        run: |
+          echo "$HOME/chez/bin" >> "$GITHUB_PATH"
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+      - name: Tests (plain Chez, then chun)
+        run: |
+          scheme --version
+          chun --version
+          just check
+      - name: Performance numbers
+        run: just bench
