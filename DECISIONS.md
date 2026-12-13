@@ -131,3 +131,24 @@ documented in the README. Choices where they differ:
 - **Serializer:** values made only of safe characters are written bare.
   Everything else is double-quoted, with `\ " $` and control characters
   escaped, so that reading the file back never expands anything.
+
+## D10. CSV dialect
+
+<!-- chez-formats-sed.3 -->
+- **A `"` inside an unquoted field is kept** (`5" tall`), as in Python and
+  Excel, instead of being an error as strict RFC 4180 would have it. Text
+  after a *closing* quote is still an error, because there the input is
+  ambiguous.
+- **CR, LF and CRLF all end a record.** Line breaks inside quoted fields are
+  kept exactly as written.
+- **Blank lines are rows** with one empty field (`#("")`), so a one-column
+  file with empty values loses nothing. `'skip-blank-lines #t` drops them.
+- **Header mode is strict:** a record must have as many fields as the
+  header, and header names must be unique. Otherwise records would silently
+  lose or invent fields.
+- **The writer ends records with CRLF** by default, as RFC 4180 says, and
+  `'newline "\n"` gives LF. It quotes only fields that need it.
+- **Streaming:** `make-csv-reader` / `csv-read` / `csv-for-each` hold one row
+  at a time. The whole-input `csv-parse-*` functions are built on them.
+  Measured: 11.8 MB, 120,000 records with quoted multi-line fields, parsed
+  into records in about 80 ms on an Apple Silicon laptop (Chez 10.4.1).

@@ -22,6 +22,11 @@ test *args:
 test-chez *files:
     {{ chez }} --libdirs {{ libdirs }} --script tests/run.ss {{ if files == "" { "tests/*.test.ss" } else { files } }}
 
+# Print parse times for the performance smoke tests
+[group('verify')]
+bench:
+    BENCH=1 {{ chez }} --libdirs {{ libdirs }} --script tests/run.ss tests/perf.test.ss
+
 # Everything CI runs
 [group('verify')]
 check: test-chez test
