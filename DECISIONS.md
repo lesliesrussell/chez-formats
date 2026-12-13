@@ -58,15 +58,23 @@ For each format `F`: `F-parse-string`, `F-parse-port`, `F-parse-file`,
 `F-serialize-string`, `F-serialize-port`. Formats add only what they need:
 CSV adds a streaming reader and writer, dotenv adds `dotenv-load!`.
 
-## D5. R6RS source, Chez-specific in two places
+## D5. R6RS source, Chez-specific in a few places
 
 The libraries are plain Scheme with no FFI or C. They import `(chezscheme)`
-for two things R6RS lacks:
+for things R6RS lacks:
 
-- `record-type-equal-procedure`, so that date records compare with `equal?`;
+- `record-type-equal-procedure`, so that date records compare with `equal?`,
+  and `record-writer`, so that they print readably;
 - `getenv` / `putenv` for `dotenv-load!`.
 
-Both are part of every Chez build, so nothing native is needed.
+<!-- chez-formats-bhx.3 -->
+They also use Chez conveniences that a port would replace with a few lines
+each: `format` and `fprintf` (including `~4,'0x`-style directives), `void`,
+`remv`, and `port-position` on string output ports. Chez's `number->string`
+writes subnormal flonums with a `|precision` suffix (`1e-310|45`), which
+`flonum->decimal` in `(formats common)` removes.
+
+All of this is part of every Chez build, so nothing native is needed.
 
 Pitfall: Chez's optimizer folds `equal?` on two record constructions it can
 see in the same expression, without calling the equal procedure. Values
@@ -129,8 +137,14 @@ documented in the README. Choices where they differ:
 - **`#` starts a comment** at the start of an unquoted value or after
   whitespace. `a#b` is a value, `a #b` is `a` followed by a comment.
 - **Serializer:** values made only of safe characters are written bare.
-  Everything else is double-quoted, with `\ " $` and control characters
-  escaped, so that reading the file back never expands anything.
+  Everything else is double-quoted, with `\ " $`, newline, carriage return
+  and tab escaped, so that reading the file back never expands anything.
+  Other control characters are written as they are inside the quotes; they
+  read back unchanged. <!-- chez-formats-bhx.3 -->
+- **Keys and `$NAME` references are ASCII** (`[A-Za-z_][A-Za-z0-9_.-]*`, no
+  `.` or `-` in references), as shells and the other dialects accept.
+- **`#` right after an expansion is text.** `$EMPTY#x` is `#x` even when
+  `EMPTY` is empty: the comment rule looks at the source, not the output.
 
 ## D10. CSV dialect
 
@@ -225,3 +239,33 @@ documented in the README. Choices where they differ:
   full.
 - **Speed:** a 1.1 MB one-line flow sequence parses in about 27 ms, and
   1.7 MB of block YAML (20,000 entries with block scalars) in about 52 ms.
+
+## D13. Input limits found in review
+
+<!-- chez-formats-bhx.3 -->
+An independent review (bead chez-formats-bhx.3) fuzzed every parser and
+found inputs that were slow rather than wrong. The fixes:
+
+- **Number literals are at most 4096 characters** in TOML and YAML.
+  `string->number` in Chez is superlinear in the digit count: 200,000 digits
+  took 2 s, so a 16 MB YAML scalar could run for hours. TOML integers can't
+  exceed 19 digits anyway, and no real float needs 4096. Longer number text
+  is a parse error ("number is longer than 4096 characters"), not a string,
+  so a value never silently changes type. In YAML the serializer quotes such
+  a string so that it reads back as a string.
+- **Error messages quote at most 40 characters of input**, so a huge token
+  doesn't make a huge message.
+- **Linear-time paths** for runs of spaces in YAML quoted scalars, runs of
+  quotes closing a TOML multi-line string, many dotenv keys, and wide CSV
+  headers.
+- **Date and time constructors check their fields** (year 0–9999, a real
+  day of the month, hour 0–23, minute 0–59, second 0–60, nanosecond below
+  10^9, offset within ±23:59). A record that exists can always be written
+  as RFC 3339 and read back unchanged. Parsers check the same ranges first
+  and report a parse error.
+- **The CSV writer rejects duplicate header names.** A repeated name dropped
+  data and gave a file that header mode can't read back (D10).
+- **The CSV writer quotes a field that starts with U+FEFF**, because the
+  reader removes an unquoted BOM at the start of the input.
+- **`[a: x]` counts toward `'max-depth`.** The one-pair mapping is a level,
+  both when it's parsed and when an alias to it is measured.

@@ -149,3 +149,21 @@ ldt = 1979-05-27T00:32:00.999999\nld = 1979-05-27\nlt = 07:32:00\n")])
         "true" "1979-05-27" "T" "07:32:00" "Z" ".5" "\t")
       (list chun-toml
             "a = [1, 2, # c\n 3,]\nb = { x = 1, y.z = 'q' }\n[[t]]\nd = 1979-05-27 07:32:00.5-08:00\ns = \"\"\"\nm\\\n  l\"\"\"\n"))))
+
+;; chez-formats-bhx.3
+(describe "TOML: review fixes"
+  (test "subnormal floats round-trip"
+    (for-each
+      (lambda (x)
+        (assert-equal (list (cons "g" x)) (parse (toml-serialize-string (list (cons "g" x))))))
+      '(1e-310 5e-324 -2.2250738585072014e-308)))
+  (test "a long run of quotes in a multi-line string fails fast"
+    (assert-equal "too many quotes at the end of a multi-line string"
+      (error-message (lambda () (parse (string-append "a = \"\"\"x" (make-string 40000 #\")))))))
+  (test "number literals longer than 4096 characters are rejected quickly"
+    (assert-equal "number is longer than 4096 characters"
+      (error-message (lambda () (parse (string-append "a = 1" (make-string 200000 #\0)))))))
+  (test "error messages abbreviate the offending token"
+    (assert-true
+      (< (string-length (error-message (lambda () (parse (string-append "a = 1" (make-string 1000 #\x))))))
+         100))))

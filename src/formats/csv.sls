@@ -64,15 +64,22 @@
           (let* ([line (csv-reader-line r)] [row (read-row r)])
             (when (eof-object? row)
               (raise-parse-error 'csv 1 1 "expected a header row"))
-            (let loop ([i 0])
-              (when (< i (vector-length row))
-                (let ([name (vector-ref row i)])
-                  (do ([j 0 (+ j 1)]) ((= j i))
-                    (when (string=? name (vector-ref row j))
-                      (raise-parse-error 'csv line 1 "duplicate column name ~s" name))))
-                (loop (+ i 1))))
+            (let ([dup (first-duplicate row)]) ; chez-formats-bhx.3
+              (when dup
+                (raise-parse-error 'csv line 1 "duplicate column name ~a" (abbreviate dup))))
             (csv-reader-header-set! r row)))
         r)))
+
+  ;; chez-formats-bhx.3: the first name in vector ROW seen twice, or #f; linear time
+  (define (first-duplicate row)
+    (let ([seen (make-hashtable string-hash string=?)] [n (vector-length row)])
+      (let loop ([i 0])
+        (and (< i n)
+             (let ([name (vector-ref row i)])
+               (cond
+                 [(not (string? name)) (loop (+ i 1))] ; write-fields reports it
+                 [(hashtable-contains? seen name) name]
+                 [else (hashtable-set! seen name #t) (loop (+ i 1))]))))))
 
   (define (fail r message . args)
     (apply raise-parse-error 'csv (csv-reader-line r) (csv-reader-column r) message args))
@@ -205,6 +212,9 @@
       w))
 
   (define (write-header! w header)
+    ;; chez-formats-bhx.3: a repeated name would lose data and can't be read back
+    (let ([dup (first-duplicate header)])
+      (when dup (raise-serialize-error 'csv "duplicate column name ~s" dup)))
     (csv-writer-header-set! w header)
     (write-fields w header))
 
@@ -219,8 +229,10 @@
   (define (write-field port d field)
     (unless (string? field)
       (raise-serialize-error 'csv "fields must be strings, got ~s" field))
-    (if (exists (lambda (c) (or (char=? c d) (memv c '(#\" #\newline #\return))))
-                (string->list field))
+    (if (or (exists (lambda (c) (or (char=? c d) (memv c '(#\" #\newline #\return))))
+                    (string->list field))
+            ;; chez-formats-bhx.3: the reader strips an unquoted leading BOM
+            (and (> (string-length field) 0) (char=? (string-ref field 0) #\xFEFF)))
         (begin
           (put-char port #\")
           (string-for-each

@@ -239,3 +239,24 @@ i: &i [*h, *h, *h, *h, *h, *h, *h, *h, *h]
       '("a" "b c" ":" ": " "- " "-" "? " "  " "\n" "\t" "#" " #" "[" "]" "{" "}" "," "\"" "'" "\\"
         "|" ">" "|-" ">+" "&a " "*a" "!!str " "!x " "<<: " "---\n" "...\n" "%YAML 1.2\n" "1" ".5" "~" "é")
       '("a: 1\nb:\n  - x\n  - {k: [1, 'q', \"d\\n\"]}\nc: |\n  lit\n  eral\nd: &x\n  e: >-\n    fold\n    ed\nf: *x\n<<: *x\n---\n- - y\n"))))
+
+;; chez-formats-bhx.3
+(describe "YAML: review fixes"
+  (test "subnormal floats round-trip as floats"
+    (for-each
+      (lambda (x)
+        (assert-equal (list (cons "g" x)) (parse (yaml-serialize-string (list (cons "g" x))))))
+      '(1e-310 5e-324)))
+  (test "long whitespace runs in quoted scalars are linear"
+    (let ([spaces (make-string 400000 #\space)])
+      (assert-equal (string-append spaces "x") (parse (string-append "'" spaces "x'")))
+      (assert-equal (string-append "a" spaces "x") (parse (string-append "\"a" spaces "x\"")))))
+  (test "numbers longer than 4096 characters are an error"
+    (assert-equal "number is longer than 4096 characters"
+      (error-message (lambda () (parse (string-append "a: 1" (make-string 200000 #\0))))))
+    ;; a quoted one is a string
+    (let ([s (string-append "1" (make-string 5000 #\0))])
+      (assert-equal (list (cons "a" s)) (parse (yaml-serialize-string (list (cons "a" s)))))))
+  (test "[a: ...] pair mappings count toward 'max-depth"
+    (assert-raises (parse "[a: [b: [c: 1]]]" 'max-depth 4))
+    (assert-equal '#((("a" . #((("b" . 1)))))) (parse "[a: [b: 1]]" 'max-depth 4))))

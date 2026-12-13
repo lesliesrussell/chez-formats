@@ -72,3 +72,24 @@
       (source-skip-bom! s)
       (assert-equal #\x (source-next! s))
       (assert-equal 2 (source-column s)))))
+
+;; chez-formats-bhx.3
+(describe "dates and times: constructors check ranges"
+  (test "valid edge values"
+    (assert-equal "2024-02-29T23:59:60.999999999+23:59"
+      (datetime->string (make-offset-datetime (make-local-date 2024 2 29)
+                          (make-local-time 23 59 60 999999999) 1439))))
+  (test "out-of-range fields raise"
+    (assert-raises (make-local-date 2023 2 29))
+    (assert-raises (make-local-date 2024 13 1))
+    (assert-raises (make-local-date 10000 1 1))
+    (assert-raises (make-local-time 24 0 0 0))
+    (assert-raises (make-local-time 1 2 3 1000000000))
+    (assert-raises (make-local-time 1 2 3 0.5))
+    (assert-raises (make-local-datetime (make-local-date 2024 1 1) 'noon))
+    (assert-raises (make-offset-datetime (make-local-date 2024 1 1) (make-local-time 0 0 0 0) 1440))))
+
+(describe "flonum->decimal"
+  (test "always has a . or e, and no precision suffix"
+    (assert-equal '("3.0" "1e21" "1e-310" "5e-324" "-2.5")
+      (map flonum->decimal '(3.0 1e21 1e-310 5e-324 -2.5)))))

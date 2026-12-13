@@ -23,6 +23,7 @@
     make-offset-datetime offset-datetime? offset-datetime-date offset-datetime-time
     offset-datetime-offset
     datetime? datetime->string
+    flonum->decimal abbreviate ; chez-formats-bhx.3
     ;; options
     parse-options option-ref
     ;; character source
@@ -86,11 +87,51 @@
 
   ;; Records compare with equal? field by field (Chez's record-type-equal-procedure),
   ;; so parsed documents can be compared with equal?.
-  (define-record-type local-date (fields year month day))
-  (define-record-type local-time (fields hour minute second nanosecond))
-  (define-record-type local-datetime (fields date time))
+  ;; chez-formats-bhx.3: constructors reject out-of-range fields, so every date
+  ;; or time record can be written as RFC 3339 and read back unchanged
+  (define (check-field who name v lo hi)
+    (unless (and (fixnum? v) (<= lo v hi))
+      (assertion-violation who (format "~a must be an integer from ~a to ~a" name lo hi) v)))
+  (define (leap-year? y)
+    (and (zero? (mod y 4)) (or (not (zero? (mod y 100))) (zero? (mod y 400)))))
+  (define-record-type local-date
+    (fields year month day)
+    (protocol
+      (lambda (new)
+        (lambda (year month day)
+          (check-field 'make-local-date "year" year 0 9999)
+          (check-field 'make-local-date "month" month 1 12)
+          (check-field 'make-local-date "day" day 1
+            (case month [(2) (if (leap-year? year) 29 28)] [(4 6 9 11) 30] [else 31]))
+          (new year month day)))))
+  (define-record-type local-time
+    (fields hour minute second nanosecond)
+    (protocol
+      (lambda (new)
+        (lambda (hour minute second nanosecond)
+          (check-field 'make-local-time "hour" hour 0 23)
+          (check-field 'make-local-time "minute" minute 0 59)
+          (check-field 'make-local-time "second" second 0 60)
+          (check-field 'make-local-time "nanosecond" nanosecond 0 999999999)
+          (new hour minute second nanosecond)))))
+  (define-record-type local-datetime
+    (fields date time)
+    (protocol
+      (lambda (new)
+        (lambda (date time)
+          (unless (local-date? date) (assertion-violation 'make-local-datetime "not a local-date" date))
+          (unless (local-time? time) (assertion-violation 'make-local-datetime "not a local-time" time))
+          (new date time)))))
   ;; OFFSET is minutes east of UTC ("Z" and "+00:00" are both 0).
-  (define-record-type offset-datetime (fields date time offset))
+  (define-record-type offset-datetime
+    (fields date time offset)
+    (protocol
+      (lambda (new)
+        (lambda (date time offset)
+          (unless (local-date? date) (assertion-violation 'make-offset-datetime "not a local-date" date))
+          (unless (local-time? time) (assertion-violation 'make-offset-datetime "not a local-time" time))
+          (check-field 'make-offset-datetime "offset" offset -1439 1439)
+          (new date time offset)))))
 
   (define (fields-equal . accessors)
     (lambda (a b equal?)
@@ -161,6 +202,25 @@
                       (time->string (offset-datetime-time x))
                       (offset->string (offset-datetime-offset x)))]
       [else (assertion-violation 'datetime->string "not a date or time" x)]))
+
+  ;; chez-formats-bhx.3: decimal text for a finite flonum, always with a "." or
+  ;; "e". Chez writes subnormals as "1e-310|45"; the "|" precision suffix is cut.
+  (define (flonum->decimal x)
+    (let* ([s (number->string x)]
+           [bar (let loop ([i 0])
+                  (cond [(= i (string-length s)) #f]
+                        [(char=? (string-ref s i) #\|) i]
+                        [else (loop (+ i 1))]))]
+           [s (if bar (substring s 0 bar) s)])
+      (if (exists (lambda (c) (memv c '(#\. #\e))) (string->list s))
+          s
+          (string-append s ".0"))))
+
+  ;; chez-formats-bhx.3: input text quoted in an error message, cut to 40 characters
+  (define (abbreviate text)
+    (if (> (string-length text) 40)
+        (format "~s..." (substring text 0 40))
+        (format "~s" text)))
 
   ;; ---------------------------------------------------------------- options
 

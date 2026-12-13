@@ -250,7 +250,7 @@
               [(eof-object? c) (unterminated)]
               [(char=? c quote)
                (let count ([n 0])
-                 (if (eqv? (peek-at n) quote)
+                 (if (and (< n 6) (eqv? (peek-at n) quote)) ; chez-formats-bhx.3: stop at 6, already an error
                      (count (+ n 1))
                      (cond
                        [(< n 3) (do ([i 0 (+ i 1)]) ((= i n)) (put-char out (next!))) (loop)]
@@ -298,9 +298,12 @@
                              (digit? (peek-at 2)) (eqv? (peek-at 3) #\:))
                         (begin (next!) (string-append token "T" (read-token)))
                         token)])
-        (define (bad what) (raise-parse-error 'toml line col "invalid ~a ~s" what token))
+        (define (bad what) (raise-parse-error 'toml line col "invalid ~a ~a" what (abbreviate token)))
         (cond
           [(string=? token "") (fail "expected a value")]
+          ;; chez-formats-bhx.3: string->number is superlinear in the digit count
+          [(> (string-length token) 4096)
+           (raise-parse-error 'toml line col "number is longer than 4096 characters")]
           [(or (date-shape? token) (time-shape? token)) (or (parse-datetime token) (bad "date or time"))]
           [else (or (parse-number token) (bad "number"))])))
 
@@ -700,9 +703,5 @@
     (cond
       [(nan? x) "nan"]
       [(infinite? x) (if (positive? x) "inf" "-inf")]
-      [else
-       ;; Chez writes 1e21 or 1.5e-7, which TOML accepts; 3.0 stays 3.0
-       (let ([s (number->string x)])
-         (if (exists (lambda (c) (memv c '(#\. #\e))) (string->list s))
-             s
-             (string-append s ".0")))])))
+      ;; chez-formats-bhx.3
+      [else (flonum->decimal x)])))

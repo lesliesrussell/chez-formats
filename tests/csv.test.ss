@@ -161,3 +161,18 @@
         (lambda (p) (put-bytevector p #vu8(97 44 98 10 99 44 255 10))))
       (assert-equal '(csv 2 3) (error-position (lambda () (csv-parse-file path))))
       (delete-file path))))
+
+;; chez-formats-bhx.3
+(describe "CSV: review fixes"
+  (test "duplicate names in a written header are an error"
+    (assert-raises (csv-serialize-string '((("a" . "1") ("a" . "2"))) 'header #t))
+    (assert-raises (csv-serialize-string '() 'header '#("a" "b" "a"))))
+  (test "a leading U+FEFF in a field is quoted and survives"
+    (let ([rows '#(#("\xFEFF;x" "y") #("\xFEFF;" "z"))])
+      (assert-equal rows (parse (csv-serialize-string rows)))))
+  (test "wide headers are checked in linear time"
+    (let ([names (list->vector (map (lambda (i) (format "c~a" i)) (iota 50000)))])
+      (assert-equal 50000
+        (vector-length (csv-reader-header
+                         (make-csv-reader (open-string-input-port (csv-serialize-string (vector names)))
+                           'header #t)))))))

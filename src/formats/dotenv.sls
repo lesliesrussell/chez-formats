@@ -43,7 +43,8 @@
   ;; ------------------------------------------------------------------ parser
 
   (define (parse port expand? environment env-first?)
-    (let ([s (make-source port)] [result '()])
+    (let ([s (make-source port)] [result '()]
+          [index (make-hashtable string-hash string=?)]) ; chez-formats-bhx.3: key -> entry in result
       (define (fail message . args)
         (apply raise-parse-error 'dotenv (source-line s) (source-column s) message args))
       (define (peek) (source-peek s))
@@ -65,25 +66,28 @@
         (let loop () (unless (line-end? (peek)) (next!) (loop))))
 
       (define (lookup name)
-        (let ([own (assoc name result)] [env (environment name)])
+        (let ([own (hashtable-ref index name #f)] [env (environment name)]) ; chez-formats-bhx.3
           (cond
             [(and env-first? env) env]
             [own (cdr own)]
             [else env])))
 
-      (define (name-start? c) (and (char? c) (or (char-alphabetic? c) (char=? c #\_))))
+      ;; chez-formats-bhx.3: ASCII only, as documented and as shells accept
+      (define (ascii-digit? c) (char<=? #\0 c #\9))
+      (define (name-start? c)
+        (and (char? c) (or (char<=? #\a c #\z) (char<=? #\A c #\Z) (char=? c #\_))))
       (define (name-char? c)
-        (and (char? c) (or (name-start? c) (char-numeric? c) (memv c '(#\. #\-)))))
+        (and (char? c) (or (name-start? c) (ascii-digit? c) (memv c '(#\. #\-)))))
 
       ;; Keys may contain . and -; names in $NAME references may not, so that
       ;; "$A-$B" and "${A-default}" work as in the shell.
-      (define (var-char? c) (and (char? c) (or (name-start? c) (char-numeric? c))))
+      (define (var-char? c) (and (char? c) (or (name-start? c) (ascii-digit? c))))
 
       (define (read-name char-ok? what)
         (unless (name-start? (peek))
           (if (line-end? (peek))
               (fail "expected ~a" what)
-              (fail "invalid ~a character ~s" what (peek))))
+              (fail "invalid character ~s in ~a" (peek) what))) ; chez-formats-bhx.3
         (let loop ([acc '()])
           (if (char-ok? (peek))
               (loop (cons (next!) acc))
@@ -123,19 +127,22 @@
 
       (define (unquoted-value)
         (let-values ([(out get) (open-string-output-port)])
-          (let loop ([trailing 0]) ; count of trailing blanks written
+          ;; TRAILING counts trailing blanks written; START? is true until the
+          ;; first source character is consumed (chez-formats-bhx.3: not the
+          ;; output position, which is still 0 after an empty expansion)
+          (let loop ([trailing 0] [start? #t])
             (let ([c (peek)])
               (cond
                 [(line-end? c)
                  (let ([v (get)]) (substring v 0 (- (string-length v) trailing)))]
-                [(and (char=? c #\#) (or (positive? trailing) (= 0 (port-position out))))
+                [(and (char=? c #\#) (or (positive? trailing) start?))
                  (skip-comment!)
-                 (loop trailing)]
-                [(and expand? (char=? c #\$)) (next!) (expand! out) (loop 0)]
+                 (loop trailing #f)]
+                [(and expand? (char=? c #\$)) (next!) (expand! out) (loop 0 #f)]
                 [else
                  (next!)
                  (put-char out c)
-                 (loop (if (blank? c) (+ trailing 1) 0))])))))
+                 (loop (if (blank? c) (+ trailing 1) 0) #f)])))))
 
       (define (single-quoted-value)
         (next!)
@@ -180,10 +187,12 @@
           [else (fail "unexpected ~s after closing quote" (peek))]))
 
       (define (define! key value)
-        (let ([entry (assoc key result)])
+        (let ([entry (hashtable-ref index key #f)]) ; chez-formats-bhx.3
           (if entry
               (set-cdr! entry value)
-              (set! result (cons (cons key value) result)))))
+              (let ([entry (cons key value)])
+                (hashtable-set! index key entry)
+                (set! result (cons entry result))))))
 
       (define (export-prefix?)
         (and (at? #\e)
@@ -222,10 +231,12 @@
 
   ;; -------------------------------------------------------------- serializer
 
+  ;; chez-formats-bhx.3: [A-Za-z_][A-Za-z0-9_.-]*, the keys the parser reads
   (define (valid-key? k)
+    (define (letter? c) (or (char<=? #\a c #\z) (char<=? #\A c #\Z) (char=? c #\_)))
     (and (string? k) (> (string-length k) 0)
-         (let ([c (string-ref k 0)]) (or (char-alphabetic? c) (char=? c #\_)))
-         (for-all (lambda (c) (or (char-alphabetic? c) (char-numeric? c) (memv c '(#\_ #\. #\-))))
+         (letter? (string-ref k 0))
+         (for-all (lambda (c) (or (letter? c) (char<=? #\0 c #\9) (memv c '(#\. #\-))))
                   (string->list k))))
 
   (define (bare-safe? v)

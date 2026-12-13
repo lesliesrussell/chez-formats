@@ -125,3 +125,16 @@
         (lambda (p) (put-bytevector p #vu8(65 61 49 10 66 61 192 175 10))))
       (assert-equal '(dotenv 2 3) (error-position (lambda () (dotenv-parse-file path))))
       (delete-file path))))
+
+;; chez-formats-bhx.3
+(describe "dotenv: review fixes"
+  (test "# after an empty expansion is not a comment"
+    (assert-equal '(("E" . "") ("K" . "#frag") ("L" . "a#frag"))
+      (parse "E=\nK=$E#frag\nL=a$E#frag\n")))
+  (test "keys and names are ASCII"
+    (assert-raises (parse "é=1"))
+    (assert-raises (parse "A٣=1"))
+    (assert-raises (dotenv-serialize-string '(("é" . "1")))))
+  (test "many keys are linear"
+    (let ([text (apply string-append (map (lambda (i) (format "K~a=~a\n" i i)) (iota 50000)))])
+      (assert-equal 50000 (length (parse text))))))

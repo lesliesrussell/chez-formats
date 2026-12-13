@@ -81,7 +81,9 @@ with `equal?`.
 Date and time records: `(make-local-date y m d)`,
 `(make-local-time h m s nanosecond)`, `(make-local-datetime date time)`,
 `(make-offset-datetime date time offset-minutes)`, with the usual accessors.
-`datetime->string` gives RFC 3339 text.
+`datetime->string` gives RFC 3339 text. The constructors check their fields
+(a real calendar date, a time up to 23:59:60.999999999, an offset within
+±23:59) and raise an assertion otherwise. <!-- chez-formats-bhx.3 -->
 
 ### Errors
 
@@ -284,6 +286,9 @@ Duplicate keys are an error.
 - `'max-nodes`: nodes with every alias expanded; default 1,000,000. A
   billion-laughs input fails at the alias that crosses the limit, and the
   check costs linear time.
+- Number text is at most 4096 characters (in TOML too), because converting
+  longer digit strings is slow. Longer number text is a parse error; quote
+  it to get a string. <!-- chez-formats-bhx.3 -->
 
 **Documents:** a stream with two or more documents is an error unless you
 pass `'all-documents #t`, which returns a vector of documents. An empty

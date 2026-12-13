@@ -133,29 +133,38 @@
                              [k (if (and (< k n) (memv (string-ref s k) '(#\+ #\-))) (+ k 1) k)])
                         (and (< k n) (= (run k) n)))))))))
 
-  ;; Resolves a plain scalar. Returns the value (a string if nothing matches).
+  ;; chez-formats-bhx.3: number text longer than this is an error. Chez's
+  ;; string->number is superlinear in the digit count (200k digits take 2 s).
+  (define max-number-length 4096)
+  (define number-too-long (list 'number-too-long))
+
+  ;; Resolves a plain scalar. Returns the value (a string if nothing matches),
+  ;; or number-too-long.
   (define (resolve s)
     (let ([n (string-length s)])
+      (define-syntax number
+        (syntax-rules () [(_ e) (if (> n max-number-length) number-too-long e)])) ; chez-formats-bhx.3
       (cond
         [(member s '("" "~" "null" "Null" "NULL")) null]
         [(member s '("true" "True" "TRUE")) #t]
         [(member s '("false" "False" "FALSE")) #f]
         [(and (> n 2) (string=? (substring s 0 2) "0o") (digits? s 2 n oct?))
-         (string->number (substring s 2 n) 8)]
+         (number (string->number (substring s 2 n) 8))]
         [(and (> n 2) (string=? (substring s 0 2) "0x") (digits? s 2 n hex?))
-         (string->number (substring s 2 n) 16)]
+         (number (string->number (substring s 2 n) 16))]
         [(let ([i (if (and (> n 0) (memv (string-ref s 0) '(#\+ #\-))) 1 0)])
            (digits? s i n dec?))
-         (string->number (if (char=? (string-ref s 0) #\+) (substring s 1 n) s) 10)]
+         (number (string->number (if (char=? (string-ref s 0) #\+) (substring s 1 n) s) 10))]
         [(member s '(".inf" ".Inf" ".INF" "+.inf" "+.Inf" "+.INF")) +inf.0]
         [(member s '("-.inf" "-.Inf" "-.INF")) -inf.0]
         [(member s '(".nan" ".NaN" ".NAN")) +nan.0]
         [(float-form? s)
-         (let* ([t (if (char=? (string-ref s 0) #\+) (substring s 1 n) s)]
-                ;; "1." and ".5" need a digit on both sides for string->number
-                [t (if (char=? (string-ref t (- (string-length t) 1)) #\.) (string-append t "0") t)]
-                [x (string->number t 10)])
-           (inexact x))]
+         (number
+           (let* ([t (if (char=? (string-ref s 0) #\+) (substring s 1 n) s)]
+                  ;; "1." and ".5" need a digit on both sides for string->number
+                  [t (if (char=? (string-ref t (- (string-length t) 1)) #\.) (string-append t "0") t)]
+                  [x (string->number t 10)])
+             (inexact x)))]
         [else s])))
 
   ;; ------------------------------------------------------------------ parser
@@ -310,12 +319,18 @@
 
     ;; A scalar's value under TAG. RAW is its text; PLAIN? if unquoted.
     (define (scalar-value raw plain? tag at)
-      (define (typed ok? what)
+      ;; chez-formats-bhx.3
+      (define (resolve* raw)
         (let ([v (resolve raw)])
-          (unless (ok? v) (fail-at at "~s is not a valid !!~a" raw what))
+          (when (eq? v number-too-long)
+            (fail-at at "number is longer than ~a characters" max-number-length))
+          v))
+      (define (typed ok? what)
+        (let ([v (resolve* raw)])
+          (unless (ok? v) (fail-at at "~a is not a valid !!~a" (abbreviate raw) what))
           v))
       (case tag
-        [(#f) (if plain? (resolve raw) raw)]
+        [(#f) (if plain? (resolve* raw) raw)]
         [(str nonspecific) raw]
         [(int) (typed (lambda (v) (and (integer? v) (exact? v))) "int")]
         [(float) (inexact (typed (lambda (v) (and (number? v) (real? v))) "float"))]
@@ -432,21 +447,24 @@
         (set! pos next)
         k))
 
+;; chez-formats-bhx.3: copies the pending whitespace run text[ws, pos)
+    (define (flush-ws out ws) (put-string out text ws (- pos ws)))
+
     (define (read-single-quoted parent)
       (let ([open pos])
         (set! pos (+ pos 1))
         (let-values ([(out get) (open-string-output-port)])
-          (let loop ([pending ""]) ; whitespace not yet known to be inside a line
+          (let loop ([ws pos]) ; chez-formats-bhx.3: text[ws, pos) is whitespace not yet known to be inside a line
             (let ([c (cur)])
               (cond
                 [(not c) (fail-at open "unterminated quoted scalar")]
                 [(char=? c #\')
                  (if (eqv? (ch (+ pos 1)) #\')
-                     (begin (put-string out pending) (put-char out #\') (set! pos (+ pos 2)) (loop ""))
-                     (begin (put-string out pending) (set! pos (+ pos 1)) (get)))]
-                [(space? c) (set! pos (+ pos 1)) (loop (string-append pending (string c)))]
-                [(char=? c #\newline) (fold-breaks out (quoted-break! out open parent)) (loop "")]
-                [else (put-string out pending) (put-char out c) (set! pos (+ pos 1)) (loop "")]))))))
+                     (begin (flush-ws out ws) (put-char out #\') (set! pos (+ pos 2)) (loop pos))
+                     (begin (flush-ws out ws) (set! pos (+ pos 1)) (get)))]
+                [(space? c) (set! pos (+ pos 1)) (loop ws)]
+                [(char=? c #\newline) (fold-breaks out (quoted-break! out open parent)) (loop pos)]
+                [else (flush-ws out ws) (put-char out c) (set! pos (+ pos 1)) (loop pos)]))))))
 
     (define (read-double-quoted parent)
       (let ([open pos])
@@ -459,15 +477,15 @@
               (let ([v (string->number s 16)])
                 (unless (or (< v #xD800) (< #xDFFF v #x110000)) (fail "invalid code point ~x" v))
                 (integer->char v))))
-          (let loop ([pending ""])
+          (let loop ([ws pos]) ; chez-formats-bhx.3
             (let ([c (cur)])
               (cond
                 [(not c) (fail-at open "unterminated quoted scalar")]
-                [(char=? c #\") (put-string out pending) (set! pos (+ pos 1)) (get)]
-                [(space? c) (set! pos (+ pos 1)) (loop (string-append pending (string c)))]
-                [(char=? c #\newline) (fold-breaks out (quoted-break! out open parent)) (loop "")]
+                [(char=? c #\") (flush-ws out ws) (set! pos (+ pos 1)) (get)]
+                [(space? c) (set! pos (+ pos 1)) (loop ws)]
+                [(char=? c #\newline) (fold-breaks out (quoted-break! out open parent)) (loop pos)]
                 [(char=? c #\\)
-                 (put-string out pending)
+                 (flush-ws out ws)
                  (set! pos (+ pos 1))
                  (let ([e (cur)])
                    (set! pos (+ pos 1))
@@ -495,8 +513,8 @@
                       (let ([k (quoted-break! out open parent)])
                         (put-string out (make-string k #\newline)))]
                      [else (fail-at (- pos 2) "invalid escape \\~a" (or e ""))]))
-                 (loop "")]
-                [else (put-string out pending) (put-char out c) (set! pos (+ pos 1)) (loop "")]))))))
+                 (loop pos)]
+                [else (flush-ws out ws) (put-char out c) (set! pos (+ pos 1)) (loop pos)]))))))
 
     ;; | or > with its header; PARENT is the enclosing indentation.
     (define (read-block-scalar parent)
@@ -667,9 +685,11 @@
                             (begin
                               (unless key (unsupported-at start "collections or aliases as mapping keys"))
                               (set! pos (+ pos 1))
+                              (enter!) ; chez-formats-bhx.3: the pair mapping is a level, as in measure
                               (flow-skip! parent)
                               (let ([value (if (or (at? #\,) (at? #\])) null
                                                (let-values ([(v k j) (flow-item parent)]) v))])
+                                (leave!)
                                 (count! 1 start)
                                 (list (cons key value))))
                             v)])
@@ -721,7 +741,7 @@
       (if (and plain? (string=? key "<<"))
           (vector-set! m 0 (cons (cons 'merge (cons value at)) (vector-ref m 0)))
           (begin
-            (when (hashtable-contains? (vector-ref m 1) key) (fail-at at "duplicate key ~s" key))
+            (when (hashtable-contains? (vector-ref m 1) key) (fail-at at "duplicate key ~a" (abbreviate key))) ; chez-formats-bhx.3
             (hashtable-set! (vector-ref m 1) key #t)
             (vector-set! m 0 (cons (cons key value) (vector-ref m 0))))))
 
@@ -937,7 +957,7 @@
                                                            [else (loop (+ i 1))]))])
                          (and dot (digits? version 0 dot dec?)
                               (digits? version (+ dot 1) (string-length version) dec?)))
-                 (fail "invalid %YAML version ~s" version))
+                 (fail "invalid %YAML version ~a" (abbreviate version))) ; chez-formats-bhx.3
                (unless (string=? (substring version 0 2) "1.")
                  (fail "unsupported YAML version ~a" version))
                (when yaml-directive? (fail-at start "duplicate %YAML directive"))
@@ -1063,8 +1083,7 @@
        (cond
          [(nan? v) ".nan"]
          [(infinite? v) (if (positive? v) ".inf" "-.inf")]
-         [else (let ([s (number->string v)])
-                 (if (exists (lambda (c) (memv c '(#\. #\e))) (string->list s)) s (string-append s ".0")))])]
+         [else (flonum->decimal v)])] ; chez-formats-bhx.3
       [(datetime? v) (datetime->string v)]
       [(null? v) "{}"]
       [(vector? v) "[]"]
